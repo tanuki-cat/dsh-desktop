@@ -3,10 +3,11 @@
 #
 # 新增/升级平台时：从 https://nodejs.org/dist/v<NODE_VERSION>/SHASUMS256.txt 抄对应行，
 # 保持与原文件逐字节一致（<sha256> + 两个空格 + 文件名），runtime-fetch 用 grep + cmp 比对。
-# 当前对应 NODE_VERSION = 24.22.2（Makefile 里的变量）。
+# 当前对应 NODE_VERSION = 24.24.0（Makefile 里的变量）。
 # 24 这条线是随 dsh 0.2.2 线（rc.1/rc.2/rc.3/rc.4/rc.5）一起来的：它声明 engines.node >= 24.9.0。
-aa9549349e47dffaa42dcf95d6e06ade8c4bdafc980979883b88767670df385a  node-v24.22.2-darwin-arm64.tar.gz
-d5e336d588c45be0c37dbd52cc29895593009ca4997a77a1fd02815131ed0e52  node-v24.22.2-darwin-x64.tar.gz
-48cc0e21e048790e54c0cf5749c2725005313d652651c40b7a21feb9697aaf75  node-v24.22.2-linux-x64.tar.xz
-eb187837a2230d4047161ac0be008584e16b46f726e9c9490ee35dc6b17d9ba8  node-v24.22.2-linux-arm64.tar.xz
-ca1bff5d8ead13c9f2ea404a176db46bd430704d5b5113734049fa365e7799e2  node-v24.22.2-win-x64.zip
+# dsh 0.3.0-rc.4 把 engines.node 提到 ^24.22.3 || >=26.13.1，因此升到 Node 24 线的最新 LTS 24.24.0。
+a729e07b7a04780eaf657544ab0a6d6c25a64a06f835cbc4caf50d9fe4126e14  node-v24.24.0-darwin-arm64.tar.gz
+584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272  node-v24.24.0-darwin-x64.tar.gz
+e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17  node-v24.24.0-linux-x64.tar.xz
+1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31  node-v24.24.0-linux-arm64.tar.xz
+97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc  node-v24.24.0-win-x64.zip

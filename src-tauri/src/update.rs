@@ -268,8 +268,14 @@ pub fn failure_window_secs(failures: u32) -> u64 {
 /// `dsh web authentication required` fence are byte-identical; it was then booted through the
 /// shell's own command line (bundled node, seeded profile) and answered `dsh web:` plus the
 /// market API. The 0.2.2 release itself still needs its own check, exactly as 0.2.1 did.
+///
+/// Raised to `0.3.0` on 2026-12-18 together with the bundled core moving to 0.3.0-rc.4. The
+/// 0.3.0 line replaced the plain-text `401` auth fence with an HTML sign-in page, and the probe
+/// now accepts both; the four launcher flags, `dsh web:` line, token/cookie flow and the
+/// `web-runtime` overlay were re-measured against rc.4. The 0.3.0 release itself still needs its
+/// own check, exactly as 0.2.2 did.
 pub const TESTED_MIN: &str = "0.1.5-rc.1";
-pub const TESTED_MAX_EXCLUSIVE: &str = "0.2.2";
+pub const TESTED_MAX_EXCLUSIVE: &str = "0.3.0";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {

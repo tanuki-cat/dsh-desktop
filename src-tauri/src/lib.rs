@@ -893,11 +893,12 @@ enum SystemGate {
 
 /// Gate the system installation on the two facts `probe_node` reports.
 ///
-/// `module.stripTypeScriptTypes` is fatal either way: the CLI's code-runtime worker needs it and
-/// `@deepseek-ai/dsh` declares no `engines.node`, so Node < 22.13 cannot run it (measured). A
-/// wrong architecture is different — an x64 node under Rosetta runs a self-consistent x64 tree,
-/// so it is only worth rejecting when a bundled runtime can take its place; without one, refusing
-/// would turn a slow-but-working setup into an error page.
+/// `module.stripTypeScriptTypes` is fatal either way: the CLI's code-runtime worker needs it, and
+/// before the 0.3.0 line declared `engines.node` it was the common capability floor (Node < 22.13
+/// cannot run the CLI at all, measured). A wrong architecture is different — an x64 node under
+/// Rosetta runs a self-consistent x64 tree, so it is only worth rejecting when a bundled runtime
+/// can take its place; without one, refusing would turn a slow-but-working setup into an error
+/// page.
 fn system_runtime_gate(facts: &locator::NodeFacts, host_arch: &str, bundled: bool) -> SystemGate {
     if !facts.strip_types {
         return SystemGate::Reject(format!(
@@ -2571,7 +2572,8 @@ fn start(app: &AppHandle, data_dir: &Path) -> Result<(), StartError> {
                                  本应用没有接管它，因此没有可重新启动的 Harness：关闭本窗口即退出应用。\n\n\
                                  想改这个行为，就在 config.json 里设 \"take_over_existing\": true \
                                  （接管会终止该实例及其当前会话），或先自己停掉它。\n\n\
-                                 浏览器需要已有该实例的登录 cookie；若看到 authentication required，\
+                                 浏览器需要已有该实例的登录 cookie；若看到登录页（0.3.0 起是 \
+                                 Connect to this Host，更早版本是 authentication required），\
                                  请在启动那个实例的终端里重新打开一次它打印的 URL。"
                             );
                             match page {

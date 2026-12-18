@@ -19,17 +19,17 @@ on:
         description: 随包附带的 dsh 版本
         required: false
         type: string
-        default: 0.2.2-rc.5
+        default: 0.3.0-rc.4
       node_version:
         description: 随包附带的 Node 版本
         required: false
         type: string
-        default: 24.22.2
+        default: 24.24.0
       dshmarket_version:
         description: 随包附带的插件市场 dshmarket 版本
         required: false
         type: string
-        default: 1.84.1
+        default: 1.88.4
       build_ref:
         description: 从哪个分支或 tag 构建
         required: false
@@ -47,17 +47,17 @@ on:
         description: 随包附带的 dsh 版本
         required: false
         type: string
-        default: 0.2.2-rc.5
+        default: 0.3.0-rc.4
       node_version:
         description: 随包附带的 Node 版本
         required: false
         type: string
-        default: 24.22.2
+        default: 24.24.0
       dshmarket_version:
         description: 随包附带的插件市场 dshmarket 版本
         required: false
         type: string
-        default: 1.84.1
+        default: 1.88.4
       build_ref:
         description: 从哪个分支或 tag 构建（release.yml 传 tag 名）
         required: false

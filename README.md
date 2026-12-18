@@ -19,8 +19,8 @@ DeepSeek Harness 的桌面壳（Tauri 2，MIT 许可）。它负责定位并启�
 | Windows x64 | `dsh-desktop_<v>_windows-x64-portable.zip`（附同名 `.exe` 自解压包） | —— |
 
 - **自带运行时版**（文件名带 `-bundled`）随包带 Node、dsh 与插件市场模板，目标机器无需预装任何东西。
-- **精简版**只有壳，要求机器上已装 `node`（≥ 22.13）与 `dsh`（npm 包 `@deepseek-ai/dsh`），
-  且 dsh 版本在已测试区间 `>= 0.1.5-rc.1, < 0.2.2` 内。
+- **精简版**只有壳，要求机器上已装 `node`（dsh 0.3.0 线声明 `^24.22.3 || >=26.13.1`）与
+  `dsh`（npm 包 `@deepseek-ai/dsh`），且 dsh 版本在已测试区间 `>= 0.1.5-rc.1, < 0.3.0` 内。
 - Windows 只出免安装包，它始终自带运行时。
 
 ### macOS
@@ -52,7 +52,7 @@ WebKitGTK 不随包，系统需有 `webkit2gtk-4.1`、`gtk+-3.0`、`libsoup-3.0`
 
 ### Windows
 
-解压到**短路径**再双击。包内依赖树最深约 224 字符，路径太长时资源管理器会报 `0x80010135`，
+解压到**短路径**再双击。包内依赖树最深约 211 字符，路径太长时资源管理器会报 `0x80010135`，
 此时改用同名的 `.exe` 自解压包，或 `tar -xf` 解压：
 
 ```
@@ -102,7 +102,7 @@ make check           # 类型检查（全部 targets，与 CI 口径一致）
 make test            # 离线单测 + 脚本自检 + 真实 JS 引擎里的兼容层测试（需 PATH 上有 node）
 make dev             # 运行 debug 版
 make bundle          # 精简版安装包（macOS 出 .app，Linux 出 .deb）
-make bundle-bundled  # 自带运行时版：先 staging Node/dsh（约 593 MB），再打包
+make bundle-bundled  # 自带运行时版：先 staging Node/dsh（约 622 MB），再打包
 ```
 
 ## 功能
@@ -226,7 +226,7 @@ make bundle-bundled  # 自带运行时版：先 staging Node/dsh（约 593 MB）
 - **未签名、未公证**：macOS 首次打开需右键或 `xattr`；自更新只比对 `SHA256SUMS`，不验证代码签名。
 - **平台验证不均**：Linux（x64 / arm64）的包由 CI 构建、尚未在真机跑过；Windows 只有免安装包。
   macOS arm64 与 Windows 免安装包做过实机验证。
-- **自带运行时版体积仍不小**：解压后约 593 MB（文件本身 592 MB）/ 1.9 万个文件（P1+P2 裁剪后），且 macOS 最低要求被 Node 24 抬到 13.5。
+- **自带运行时版体积仍不小**：解压后约 622 MB（文件本身 591 MB）/ 约 2 万个文件（P1+P2 裁剪后），且 macOS 最低要求被 Node 24 抬到 13.5。
 
 ### 更新与版本
 
@@ -236,7 +236,7 @@ make bundle-bundled  # 自带运行时版：先 staging Node/dsh（约 593 MB）
   预发布渠道实际没有内容。
 - **自更新检查走未鉴权的 GitHub API**（每 IP 每小时 60 次）：共享出口 IP 上可能取不到，失败会按退避重试。
 - **`ready/` 里的包不会在重启时自动安装**：它只是准备好，安装入口是菜单或状态页按钮。
-- **区间外版本默认拒绝启动**：已测试区间为 `>= 0.1.5-rc.1, < 0.2.2`，正式版 `0.2.2` 尚未验证；
+- **区间外版本默认拒绝启动**：已测试区间为 `>= 0.1.5-rc.1, < 0.3.0`，正式版 `0.3.0` 尚未验证；
   把 `require_tested_dsh` 设为 `false` 可以继续，但状态页会标注「未测试版本」。
 
 ### WebView 与界面
@@ -256,7 +256,7 @@ make bundle-bundled  # 自带运行时版：先 staging Node/dsh（约 593 MB）
 - **并发边界**：默认共用 `~/.dsh`，终端里另开同 profile 的 `dsh` 会与壳并发读写会话存储；
   需要严格隔离就把 `dsh_home` 指向别的目录。
 - **实例复用依赖 30 天有效的 cookie**：清过应用数据或超过 30 天后，窗口会显示
-  `dsh web authentication required`，退出应用再启动即可。
+  `Connect to this Host` 登录页，退出应用再启动即可。
 - **日志里保留路径**：脱敏只覆盖凭据，workspace 路径等仍会留在 `logs/` 中；需要更少留存请自行清理。
 
 设计文档与实施记录见 `docs/`。

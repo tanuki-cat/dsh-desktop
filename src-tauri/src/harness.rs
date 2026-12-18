@@ -499,8 +499,16 @@ const PS_TIMEOUT: Duration = Duration::from_secs(5);
 #[cfg(windows)]
 const NETSTAT_LIMIT: usize = 4 * 1024 * 1024;
 
-/// The sentence only the CLI auth fence carries: the one thing that identifies a Harness.
+/// The sentence the 0.2.x CLI's plain-text `401` auth fence carries.
 const AUTH_FENCE: &str = "dsh web authentication required";
+/// Title of the HTML sign-in page 0.3.0 serves for the same unauthenticated root request.
+/// Kept with its tags so an unrelated 401 page that merely says "login" does not match.
+const AUTH_LOGIN_TITLE: &str = "<title>Connect to this Host</title>";
+
+/// Does this unauthenticated response carry one of the CLI's auth gates?
+fn is_auth_fence(body: &str) -> bool {
+    body.contains(AUTH_FENCE) || body.contains(AUTH_LOGIN_TITLE)
+}
 
 /// Point the stream IO timeouts at whatever is left of `deadline`.
 ///
@@ -527,10 +535,11 @@ fn is_unauthorized(status: &str) -> bool {
 /// Harness.
 ///
 /// That fence is unconditional in the CLI: a request without the launch-token cookie is answered
-/// `401` with the body `dsh web authentication required; reopen the URL printed by dsh web.`, and
-/// this probe never sends a cookie. A `200` therefore proves the port is *not* a Harness — the
-/// reading that used to be treated as "a Harness that already has a session". An unrelated server
-/// that happened to listen on the port answered 200 and was signalled as if it were a Harness.
+/// `401` — through 0.2.x with the text `dsh web authentication required; reopen the URL printed
+/// by dsh web.`, from 0.3.0 with an HTML sign-in page titled `Connect to this Host` — and this
+/// probe never sends a cookie. A `200` therefore proves the port is *not* a Harness — the reading
+/// that used to be treated as "a Harness that already has a session". An unrelated server that
+/// happened to listen on the port answered 200 and was signalled as if it were a Harness.
 pub fn probe(port: u16) -> Probe {
     let addr = match format!("127.0.0.1:{port}").parse() {
         Ok(a) => a,
@@ -581,7 +590,7 @@ fn read_verdict(response: &[u8]) -> Option<Probe> {
         return Some(Probe::Other);
     }
     let body = String::from_utf8_lossy(&response[end..]);
-    body.contains(AUTH_FENCE).then_some(Probe::Harness)
+    is_auth_fence(&body).then_some(Probe::Harness)
 }
 
 /// Path the plugin market answers its recovery surface on. Public because the failure page names

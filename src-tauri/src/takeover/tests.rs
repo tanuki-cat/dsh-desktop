@@ -147,7 +147,7 @@ fn the_question_says_what_happens_to_an_open_browser_tab() {
     assert!(detail.contains("旧标签页不用手动关"), "{detail}");
     assert!(detail.contains("刷新就会连到重启后的实例"), "{detail}");
     // The exception, which is the case where the advice above would be wrong.
-    assert!(detail.contains("authentication required"), "{detail}");
+    assert!(detail.contains("Connect to this Host"), "{detail}");
     assert!(detail.contains("dsh_home"), "{detail}");
 }
 

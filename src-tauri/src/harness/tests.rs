@@ -778,14 +778,21 @@ fn an_unrelated_http_server_is_not_a_harness() {
 }
 
 /// And the fence the CLI really serves still identifies it, so narrowing the probe did not
-/// cost the takeover path its ability to recognise a Harness.
+/// cost the takeover path its ability to recognise a Harness. 0.3.0 replaced the text fence
+/// with an HTML sign-in page; both are the CLI's unauthenticated answer.
 #[test]
 fn the_auth_fence_identifies_a_harness() {
-    let response = "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\n\
-                    dsh web authentication required; reopen the URL printed by dsh web.\n";
-    let (port, drained) = serve_once(response);
-    assert_eq!(probe(port), Probe::Harness);
-    assert_drained(&drained);
+    for response in [
+        "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\n\r\n\
+         dsh web authentication required; reopen the URL printed by dsh web.\n",
+        "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/html; charset=utf-8\r\n\r\n\
+         <!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+         <title>Connect to this Host</title></head><body><main>login</main></body></html>",
+    ] {
+        let (port, drained) = serve_once(response);
+        assert_eq!(probe(port), Probe::Harness, "{response:?}");
+        assert_drained(&drained);
+    }
 }
 
 /// A command line has to name the `dsh web` server before anything is signalled. Both the

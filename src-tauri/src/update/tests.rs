@@ -883,12 +883,18 @@ fn compatibility_flags_versions_outside_the_tested_range() {
     // raised to 0.2.2 alongside the bundled core (0.2.1-rc.4); 0.2.2-alpha.2 was measured
     // against the five contracts and booted through the shell's own command line before it was.
     assert_eq!(compatibility("0.2.2-alpha.2"), Compatibility::Tested);
+    assert_eq!(compatibility("0.2.2"), Compatibility::Tested);
+    // The bound moved to 0.2.3 on 2026-11-28: the alpha channel had moved to 0.2.3-alpha.2.
+    assert_eq!(compatibility("0.2.3-alpha.2"), Compatibility::Tested);
+    assert_eq!(compatibility("0.2.3"), Compatibility::Tested);
+    // The bound moved to 0.3.0 on 2026-12-18: the verified core is 0.3.0-rc.4.
+    assert_eq!(compatibility("0.3.0-rc.4"), Compatibility::Tested);
     assert!(matches!(
         compatibility("0.1.4"),
         Compatibility::Older { .. }
     ));
     assert!(matches!(
-        compatibility("0.2.2"),
+        compatibility("0.3.0"),
         Compatibility::Newer { .. }
     ));
     assert!(matches!(
@@ -914,8 +920,10 @@ fn compatibility_flags_versions_outside_the_tested_range() {
 ///
 /// The bound moved to `0.2.2` on 2026-10-28 for the same reason it moved then: `alpha` had moved
 /// to `0.2.2-alpha.2` (published 2026-10-27) while the bound still named `0.2.1`, so a machine on
-/// the default tag set was being told the newest build was untested. Only the *bound* moved — the
-/// release it names still needs its own verification.
+/// the default tag set was being told the newest build was untested. It moved again to `0.2.3`
+/// on 2026-11-28 when `alpha` reached `0.2.3-alpha.2`, and to `0.3.0` on 2026-12-18 when the
+/// verified line reached `0.3.0-rc.4`. Only the *bound* moved — the release it names still needs
+/// its own verification.
 ///
 /// The spellings are derived from the bound rather than written out, so raising the bound to the
 /// next line keeps this test meaningful instead of making it a list of dead versions.
@@ -958,6 +966,10 @@ fn a_version_that_would_not_be_run_is_not_installed() {
     assert!(may_install("0.2.1-alpha.2", true));
     assert!(may_install("0.2.1", true));
     assert!(may_install("0.2.2-alpha.2", true));
+    assert!(may_install("0.2.2", true));
+    assert!(may_install("0.2.3-alpha.2", true));
+    assert!(may_install("0.2.3", true));
+    assert!(may_install("0.3.0-rc.4", true));
     // The bound itself and everything above it: a version the startup check would refuse is never
     // installed either, which is the whole point of the two sharing one range.
     assert!(!may_install(TESTED_MAX_EXCLUSIVE, true));

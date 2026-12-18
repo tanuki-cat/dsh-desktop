@@ -150,7 +150,8 @@ fn takeover_question(
          接管会先终止该进程 —— 它当前的会话、正在执行的 agent 任务、浏览器里已打开的页面都会断开 ——\
          然后用本应用的 workspace 重新启动：\n{}\n\n\
          浏览器里指向这个端口的旧标签页不用手动关：刷新就会连到重启后的实例。\
-         若显示 authentication required，说明那个实例用的是另一个 dsh_home，\
+         若显示登录页（0.3.0 起是 Connect to this Host，更早版本是 authentication required），\
+         说明那个实例用的是另一个 dsh_home，\
          需要在启动它的终端里重新打开它打印的 URL。\n\n\
          要接管的进程: pid {pid}\n\
          命令行: {}\n\n\

@@ -39,8 +39,8 @@ pub fn locate(
 /// What a node binary can do. The bundled runtime plan §2.4 gates the system installation on
 /// two facts, because a mismatch only shows up as a crash much later:
 /// the architecture (an x64 node under Rosetta cannot load the bundled arm64 prebuilds) and
-/// `module.stripTypeScriptTypes` (the CLI's code-runtime worker needs it; `@deepseek-ai/dsh`
-/// declares no `engines.node`, so a capability probe is the only honest check).
+/// `module.stripTypeScriptTypes` (the CLI's code-runtime worker needs it; older releases declared
+/// no `engines.node`, so this capability probe is the common floor).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NodeFacts {
     pub arch: String,
