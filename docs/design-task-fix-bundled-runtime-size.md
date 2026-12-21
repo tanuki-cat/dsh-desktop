@@ -2,6 +2,8 @@
 
 > 状态：**P1 + P2 已实施并实测**（2026-11-13）；P3 未实施（待实现/验证）；P4 未开始。
 > 日期：2026-11-13
+> 后续变更：dsh 0.3.0-rc.4 起上游 LibreOffice 引擎只发原生包，R7 与闸门已随之调整，见 §14（本行以下至 §13 的
+> 「Linux 必须保留 wasm / 不得带原生包」及相应的实例数字是 2026-11-13 基线的历史记录）。
 > 适用版本：dsh 0.2.2-rc.2 / Node 24.22.2 / pnpm 12.3.4 / dshmarket 1.73.19
 > 关联：
 > - `docs/design-task-feat-dsh-bundled-runtime.md`（自带运行时的引入与 staging 管线）
@@ -513,3 +515,32 @@ curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:18432/   # 期望 401
   真实 zip 另加每文件约 100 B 头，9 万文件约 +9 MB、1.9 万文件约 +2 MB。
 - `du` 的块占用（本次基线 1.4 GB vs 实际 1.26 GB）仅用于快速观察，不进入验收。
 - `*.map` 在现状 staging 已被删除；本文所有「现状」数字都是删 map 之后的树。
+
+
+---
+
+## 14. 后续修订：原生 LibreOffice 覆盖 Linux（2026-12-21）
+
+dsh `0.3.0-rc.4` 的 `@deepseek-ai/dsh-office-kit@0.3.0-rc.4` 依赖 `@deepseek-ai/libreoffice-kit@0.2.5`。该版 kit 的
+`optionalDependencies` 只列原生引擎（`darwin-arm64/x64`、`win32-arm64/x64`、`linux-x64-glibc`、`linux-arm64-glibc`，
+均 0.2.4），不再包含 `@deepseek-ai/libreoffice-kit-wasm`；dsh-office-kit 的 README 也明确「Linux 目标按架构选择
+`linux-<arch>-glibc`，目标引擎未声明或缺失时拒绝打包，不回退到 WASM」。因此 §5.1 的 R7、§5.4 的平台断言与
+§4 / §10 / §11 中「Linux 保留 wasm」的描述对 0.3.0 线不再成立，现行规则如下：
+
+| 项 | 旧规则（dsh 0.2.2 / kit 0.2.x） | 现行规则（dsh 0.3.0-rc.4 / kit 0.2.5） |
+|---|---|---|
+| R7 `scripts/prune-runtime.py` | 仅 `darwin` / `win32` 删除 `**/libreoffice-kit-wasm` | 所有目标都删 `**/libreoffice-kit-wasm`；原生引擎包一律保留（它们不在任何删除规则里） |
+| `scripts/check-runtime-stage.sh` Linux | 必须恰有 1 个 wasm，且不得有 `libreoffice-kit-linux-*` | 与 mac/win 统一：不得有 wasm，必须存在本平台的原生包；不得混入其它平台的原生包 |
+| 原生包识别 | `libreoffice-kit-<platform>-*` | Linux 要求 `libreoffice-kit-linux-<arch>-glibc`；仍然只认 `dsh-prefix/**/node_modules/@deepseek-ai` 下的并列包 |
+| 体积上限 | Linux 800 MB（多一份 wasm），其余 700 MB | 数值不变：Linux 原生引擎解压后约 300 MB，实测 v0.5.5 CI 日志 x64 743 MB / 19,707 文件、arm64 724 MB / 19,707 文件（裁剪后，均在闸门内） |
+
+**为什么需要闸门改动**：v0.5.5 的 Linux x64 / arm64 两个任务都在 `runtime-stage` 的闸门处以旧规则报
+「Linux 缺少 libreoffice-kit-wasm」「Linux 不应带原生 LibreOffice 包」失败，staging 本身（依赖安装、裁剪、许可清单）
+是成功的；失败日志里的文件数（19,707）与体积（743 / 724 MB）都在旧阈值内。上游运行时实际已自带
+`libreoffice-kit-linux-<arch>-glibc`。新闸门同时补上了旧闸门遗漏的反例：Linux 缺原生包、Linux 带 wasm、
+mac/win 混入外平台原生包、mac/win 带 wasm 等，均由 `scripts/tests/check-runtime-stage-test.sh` 以独立假目录覆盖。
+
+**Windows 解压**：v0.5.5 的 Windows 任务在 `scripts/stage-runtime.sh` 解压 `node-v24.24.0-win-x64.zip` 时
+因 runner 的 Git Bash 没有 `unzip` 以 127 退出（v0.5.4 的 runner 镜像上该命令存在，不能作为长期假设）。
+脚本改用已作为前置要求的 `$python -m zipfile -e`（runner 上为 Python 3.12；同一脚本稍后本就用它跑
+`prune-runtime.py` 与许可清单），不再依赖额外的系统工具。

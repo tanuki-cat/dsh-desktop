@@ -8,7 +8,7 @@
 #
 # 安装完 dsh 后先按 docs/design-task-fix-bundled-runtime-size.md 的 P1 规则裁剪
 # （类型声明 / TS 源码 / *.pdb / 外平台 prebuild / node 头文件 / pnpm 重复二进制 /
-# mac+win 的 LibreOffice wasm），再生成许可清单并过闸门。
+# 所有平台残留的 LibreOffice wasm），再生成许可清单并过闸门。
 #
 # 与 Makefile 里的 runtime-stage 等价，但**不依赖 make**，因此能在 Windows 的 Git Bash 里跑：
 # 原生安装是唯一能拿到正确平台原生模块的方式（在 macOS 上用 --os=win32 装 koffi 会去编译，
@@ -81,7 +81,12 @@ if [ -d "$out" ]; then
 fi
 rm -rf "$cache/unpacked" && mkdir -p "$cache/unpacked" "$out"
 case "$node_os" in
-  win) unzip -q "$cache/$tarball" -d "$cache/unpacked" ;;
+  # Windows runner's Git Bash has no unzip (v0.5.5 died here with exit 127), and tar there
+  # is GNU tar which cannot read zip. Python is already required below for prune and
+  # notices, and zipfile handles the official Node zip without extra tools. Do not branch
+  # on `command -v unzip`: MSYS may resolve a Windows unzip that mishandles POSIX paths.
+  # Mode bits are not preserved, but Windows launches .exe/.cmd regardless.
+  win) "$python" -m zipfile -e "$cache/$tarball" "$cache/unpacked" ;;
   *) tar -xf "$cache/$tarball" -C "$cache/unpacked" ;;
 esac
 # 下面要在 dsh-prefix/lib 里 cd 安装，$out 若是相对路径会指错地方。
@@ -89,9 +94,17 @@ out=$(cd "$out" && pwd)
 mv "$cache/unpacked/$dist" "$out/node"
 
 # 用自带 node 跑它自带的 npm：不依赖 PATH，也不依赖平台的 shim 脚本。
+# python -m zipfile does not restore Unix mode bits, and Git Bash on Windows treats an extracted
+# .exe without +x as non-executable ([ -x ] false), so check existence like check-runtime-stage.sh
+# does for *.exe. Only the Windows archive takes this branch; Unix targets still require +x.
 node_bin=$out/node/bin/node
-[ -x "$node_bin" ] || node_bin=$out/node/node.exe
-[ -x "$node_bin" ] || { echo "自带 node 不存在: $out/node" >&2; exit 3; }
+if [ "$node_os" = win ]; then
+  [ -f "$out/node/node.exe" ] && node_bin=$out/node/node.exe
+else
+  [ -x "$node_bin" ] || node_bin=$out/node/node.exe
+  [ -x "$node_bin" ] || node_bin=""
+fi
+[ -n "$node_bin" ] && [ -f "$node_bin" ] || { echo "自带 node 不存在: $out/node" >&2; exit 3; }
 npm_cli=$out/node/lib/node_modules/npm/bin/npm-cli.js
 [ -f "$npm_cli" ] || npm_cli=$out/node/node_modules/npm/bin/npm-cli.js
 [ -f "$npm_cli" ] || { echo "自带 npm 不存在: $out/node" >&2; exit 3; }
@@ -141,7 +154,7 @@ node_dir=$(cd "$(dirname "$node_bin")" && pwd)
 PATH="$node_dir:$PATH" PNPM_STORE_DIR="$store_dir" sh "$here/make-profile-template.sh" \
   "$out/profile-template" "$dshmarket_version" "$tools_bin"
 
-echo "裁剪运行时不可达载荷（类型/源码/pdb/外平台 prebuild/node 头文件/pnpm 重复）"
+echo "裁剪运行时不可达载荷（类型/源码/pdb/外平台 prebuild/node 头文件/pnpm 重复/LibreOffice wasm）"
 prune_platform=$node_os
 if [ "$prune_platform" = win ]; then
   prune_platform=win32

@@ -41,6 +41,10 @@ set -eu
 #   0.3.0-rc.4  2026-12-18 同口径复测（macOS arm64）：19,692 文件 / 591 MB（文件字节）/
 #               622 MB（du 块占用）；dshmarket 1.88.4 + Node 24.24.0（dsh engines 要求）后
 #               最长路径 211 字符，闸门（12,000–40,000 / 700 MB）不变。
+#               该版 dsh-office-kit 升到 libreoffice-kit 0.2.5：原生引擎覆盖 macOS / Windows / Linux
+#               （linux-x64-glibc、linux-arm64-glibc），不再安装 wasm。v0.5.5 的 CI 日志里 Linux x64
+#               743 MB / 19,707 文件、arm64 724 MB / 19,707 文件（旧闸门的误报，不代表 staging 异常），
+#               均低于 800 MB 上限。
 # 上限的意义是"拦住混进来的东西"，不是"描述上游多大"：多一棵树（dsh-prefix 就一万多文件）
 # 或多出一个平台的 payload 仍会明显偏出。换 dsh 大版本后按实测值重新收紧。
 min_files=${DSH_RUNTIME_MIN_FILES:-12000}
@@ -63,7 +67,7 @@ case "$platform" in
   win|windows) platform=win32 ;;
 esac
 
-# Linux 多一份 LibreOffice wasm（约 145 MB），其余平台走原生引擎。
+# Linux 的原生 LibreOffice 引擎解压后约 300+ MB（比 macOS / Windows 大），所以体积上限单独放宽到 800 MB。
 if [ -n "${DSH_RUNTIME_MAX_MB:-}" ]; then
   max_mb=$DSH_RUNTIME_MAX_MB
 elif [ "$platform" = "linux" ]; then
@@ -242,30 +246,36 @@ else
   prune_bad "zod 副本 ${zod_count} 份：项目布局/overrides 未生效，或上游依赖树变了"
 fi
 
+# LibreOffice 引擎：dsh-office-kit 0.3.0-rc.4 起固定用 libreoffice-kit@0.2.5，它只声明原生引擎
+# （Linux 是 libreoffice-kit-linux-<arch>-glibc，不再依赖 wasm）。三个平台都必须有属于本平台的
+# 原生包、没有任何 wasm 残留：office 转换只认原生引擎，wasm 已没有解析方。
+# 注意排除 libreoffice-kit 包自身内部可能命中的路径（! -path），只认 node_modules 下的并列包。
+lo_root="$root/dsh-prefix/lib/node_modules/@deepseek-ai"
+[ -d "$lo_root" ] || lo_root="$root/dsh-prefix/node_modules/@deepseek-ai"
 wasm_count=$(find "$root/dsh-prefix" -type d -name 'libreoffice-kit-wasm' 2>/dev/null | wc -l | tr -d ' ')
 case "$platform" in
-  linux)
-    if [ "$wasm_count" = "1" ]; then
-      prune_ok "保留 LibreOffice wasm（Linux 没有原生引擎）"
-    else
-      prune_bad "Linux 缺少 libreoffice-kit-wasm：office 转换全部不可用"
-    fi
-    linux_native=$(find "$root/dsh-prefix" -type d -name 'libreoffice-kit-linux-*' 2>/dev/null | wc -l | tr -d ' ')
-    if [ "$linux_native" != "0" ]; then
-      prune_bad "Linux 不应带原生 LibreOffice 包"
-    fi
-    ;;
-  darwin|win32)
+  linux|darwin|win32)
     if [ "$wasm_count" = "0" ]; then
       prune_ok "未带 LibreOffice wasm（走原生引擎）"
     else
       prune_bad "${platform} 仍有 libreoffice-kit-wasm（R7 未生效）"
     fi
-    native_lo=$(find "$root/dsh-prefix" -type d -name "libreoffice-kit-${platform}-*" 2>/dev/null | wc -l | tr -d ' ')
-    if [ "$native_lo" -ge 1 ]; then
-      prune_ok "原生 LibreOffice 引擎存在"
+    # The expected directory name is per npm package naming: <prefix>-<platform>-<arch>[-glibc].
+    # Any other libreoffice-kit-* directory is another target's payload that npm should never
+    # have installed here (e.g. a warm cache from a foreign platform).
+    native_pkgs=""
+    native_pkgs=$(find "$lo_root" -maxdepth 1 -type d -name "libreoffice-kit-${platform}-*" 2>/dev/null)
+    foreign_pkgs=$(find "$lo_root" -maxdepth 1 -type d -name 'libreoffice-kit-*' ! -name "libreoffice-kit-${platform}-*" ! -name 'libreoffice-kit-wasm' 2>/dev/null)
+    if [ -n "$foreign_pkgs" ]; then
+      prune_bad "${platform} 混入了其它平台的原生 LibreOffice 包："
+      echo "$foreign_pkgs" >&2
     else
-      prune_bad "缺少原生 LibreOffice 引擎：R7 删了 wasm，office 会全坏"
+      prune_ok "无其它平台的原生 LibreOffice 包"
+    fi
+    if [ -n "$native_pkgs" ]; then
+      prune_ok "原生 LibreOffice 引擎存在（${native_pkgs}）"
+    else
+      prune_bad "缺少原生 LibreOffice 引擎：期望 ${lo_root}/libreoffice-kit-${platform}-<arch>，office 转换全部不可用"
     fi
     ;;
   *)

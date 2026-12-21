@@ -11,7 +11,7 @@ Rules (see docs/design-task-fix-bundled-runtime-size.md section 5.1):
   R4  prebuilds / native payload for platforms and architectures other than the target
   R5  Node headers (node/include), corepack and share/doc|man
   R6  pnpm's duplicate platform binary (the launcher and @pnpm/exe-* are one file)
-  R7  LibreOffice wasm engine on hosts that ship the native engine (not on Linux)
+  R7  LibreOffice wasm engine wherever it appears (all targets ship a native engine)
   R8  source maps (*.map)
 
 Every deletion is reported per rule. The script is idempotent: running it twice
@@ -174,7 +174,11 @@ def collect(root, target_platform, target_arch):
             elif name == "conpty" and target_platform != "win32" and "/node-pty/" in lower:
                 dirs["R4"].append(path)
                 dirnames.remove(name)
-            elif name == "libreoffice-kit-wasm" and target_platform in ("darwin", "win32"):
+            # libreoffice-kit 0.2.5 (pulled by dsh-office-kit 0.3.0-rc.4) declares native engines
+            # for every target, Linux included; the wasm package is no longer a dependency at all.
+            # Drop any stray wasm copy on every target so office conversion can only resolve
+            # the native engine, and a stale cache entry cannot silently ship 145 MB again.
+            elif name == "libreoffice-kit-wasm":
                 dirs["R7"].append(path)
                 dirnames.remove(name)
             elif os.path.basename(dirpath) == "@pnpm" and (name.startswith("exe.") or name.startswith("exe-")):
