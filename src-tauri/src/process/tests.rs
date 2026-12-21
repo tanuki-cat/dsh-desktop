@@ -300,6 +300,258 @@ fn adopted_identity_is_not_a_spawned_group_and_success_unregisters() {
     let _ = child.0.wait();
 }
 
+/// Only a readable, differing birth marker proves the pid now belongs to someone else. A live pid
+/// whose marker cannot be read during its exit is unknown, never assumed to be a new process.
+#[test]
+fn target_classification_separates_a_reused_pid_from_an_unreadable_marker() {
+    let marker = "macos:4242:1000:2000";
+    assert_eq!(classify_target(marker, None, false), TargetState::Gone);
+    assert_eq!(
+        classify_target(marker, Some(marker), false),
+        TargetState::Gone
+    );
+    assert_eq!(
+        classify_target(marker, Some(marker), true),
+        TargetState::Ours
+    );
+    assert_eq!(
+        classify_target(marker, Some("macos:4242:1000:2001"), true),
+        TargetState::Other
+    );
+    assert_eq!(classify_target(marker, None, true), TargetState::Unknown);
+}
+
+struct SimulatedStop {
+    stopped: bool,
+    signals: Vec<TermSignal>,
+    cleaned: Vec<TargetState>,
+}
+
+/// Drive the real termination state machine with scripted observations. The last observation is
+/// repeated once the script runs out, and pauses are shortened so deadline cases stay fast.
+fn simulate_stop(
+    observations: Vec<TargetState>,
+    term_accepted: bool,
+    group: bool,
+    grace: Duration,
+) -> SimulatedStop {
+    use std::collections::VecDeque;
+    let mut scripted = VecDeque::from(observations);
+    let mut repeat = TargetState::Unknown;
+    let mut observe = || match scripted.pop_front() {
+        Some(state) => {
+            repeat = state;
+            state
+        }
+        None => repeat,
+    };
+    let mut signals = Vec::new();
+    let mut send = |signal: TermSignal| {
+        signals.push(signal);
+        match signal {
+            TermSignal::Term => term_accepted,
+            TermSignal::Kill => true,
+        }
+    };
+    let pause = |duration: Duration| std::thread::sleep(duration.min(Duration::from_millis(1)));
+    let mut cleaned = Vec::new();
+    let mut clean_group = |state: TargetState| {
+        if group {
+            cleaned.push(state);
+        }
+    };
+    let stopped = terminate_observed(&mut observe, &mut send, pause, &mut clean_group, grace);
+    SimulatedStop {
+        stopped,
+        signals,
+        cleaned,
+    }
+}
+
+/// v0.5.5 CI: the process was already exiting after SIGTERM, so the liveness probe still saw it
+/// while proc_pidinfo returned no marker. That unknown window must be waited out until the
+/// process is gone, not reported as an identity mismatch within microseconds of the signal.
+#[test]
+fn a_marker_missing_during_exit_does_not_fail_a_successful_termination() {
+    let outcome = simulate_stop(
+        vec![
+            TargetState::Ours,
+            TargetState::Unknown,
+            TargetState::Unknown,
+            TargetState::Gone,
+        ],
+        true,
+        true,
+        Duration::from_millis(250),
+    );
+    assert!(outcome.stopped);
+    assert_eq!(outcome.signals, vec![TermSignal::Term]);
+    assert_eq!(outcome.cleaned, vec![TargetState::Gone]);
+}
+
+/// A transiently unreadable marker before the first signal is waited on, then signalled only
+/// once the recorded identity is confirmed again.
+#[test]
+fn an_unreadable_marker_before_signal_waits_for_confirmation() {
+    let outcome = simulate_stop(
+        vec![
+            TargetState::Unknown,
+            TargetState::Unknown,
+            TargetState::Ours,
+            TargetState::Gone,
+        ],
+        true,
+        false,
+        Duration::from_millis(250),
+    );
+    assert!(outcome.stopped);
+    assert_eq!(outcome.signals, vec![TermSignal::Term]);
+    assert!(outcome.cleaned.is_empty());
+}
+
+#[test]
+fn an_unreadable_marker_never_authorizes_a_signal() {
+    let outcome = simulate_stop(
+        vec![TargetState::Unknown],
+        true,
+        false,
+        Duration::from_millis(20),
+    );
+    assert!(!outcome.stopped);
+    assert!(outcome.signals.is_empty());
+    assert!(outcome.cleaned.is_empty());
+}
+
+/// Unreadable after SIGTERM for the whole grace period: no SIGKILL without a positive match,
+/// and no group cleanup for a process that was never observed gone.
+#[test]
+fn an_unconfirmed_process_is_never_force_killed_after_the_grace_period() {
+    let outcome = simulate_stop(
+        vec![TargetState::Ours, TargetState::Unknown],
+        true,
+        true,
+        Duration::from_millis(20),
+    );
+    assert!(!outcome.stopped);
+    assert_eq!(outcome.signals, vec![TermSignal::Term]);
+    assert!(outcome.cleaned.is_empty());
+}
+
+/// A readable, different marker means the pid was reused. It is never signalled, even if that
+/// happens while waiting for the original process to exit, and no group is cleaned up for it.
+#[test]
+fn a_replaced_pid_is_never_signalled_or_cleaned_up() {
+    let outcome = simulate_stop(
+        vec![TargetState::Other],
+        true,
+        true,
+        Duration::from_millis(50),
+    );
+    assert!(!outcome.stopped);
+    assert!(outcome.signals.is_empty());
+    assert!(outcome.cleaned.is_empty());
+
+    let outcome = simulate_stop(
+        vec![
+            TargetState::Ours,
+            TargetState::Ours,
+            TargetState::Other,
+            TargetState::Other,
+        ],
+        true,
+        true,
+        Duration::from_millis(250),
+    );
+    assert!(!outcome.stopped);
+    assert_eq!(outcome.signals, vec![TermSignal::Term]);
+    assert!(outcome.cleaned.is_empty());
+}
+
+/// Already gone before the first signal: nothing to signal, but a spawned group may still hold
+/// workers, so its cleanup runs once.
+#[test]
+fn a_process_already_gone_needs_no_signal_but_its_group_is_cleaned() {
+    let outcome = simulate_stop(
+        vec![TargetState::Gone],
+        true,
+        true,
+        Duration::from_millis(50),
+    );
+    assert!(outcome.stopped);
+    assert!(outcome.signals.is_empty());
+    assert_eq!(outcome.cleaned, vec![TargetState::Gone]);
+}
+
+/// SIGTERM sent just as the process exits: the send reports no receiver, the follow-up probe
+/// shows it gone. That is a successful stop, not a reason to retry or fail.
+#[test]
+fn a_termination_signal_that_loses_the_exit_race_still_succeeds() {
+    let outcome = simulate_stop(
+        vec![TargetState::Ours, TargetState::Gone],
+        false,
+        true,
+        Duration::from_millis(50),
+    );
+    assert!(outcome.stopped);
+    assert_eq!(outcome.signals, vec![TermSignal::Term]);
+    assert_eq!(outcome.cleaned, vec![TargetState::Gone]);
+}
+
+/// Escalation runs only after the grace period and only while the process is still confirmed as
+/// ours. The final observation must report it gone; an unreadable marker after SIGKILL is not
+/// accepted as proof that it stopped.
+#[test]
+fn escalation_requires_a_confirmed_target_and_a_gone_result() {
+    fn wait_out_grace(after_kill: TargetState) -> SimulatedStop {
+        use std::cell::Cell;
+        let killed = Cell::new(false);
+        let mut signals = Vec::new();
+        let mut cleaned = Vec::new();
+        let stopped = terminate_observed(
+            || {
+                if killed.get() {
+                    after_kill
+                } else {
+                    TargetState::Ours
+                }
+            },
+            |signal| {
+                signals.push(signal);
+                if signal == TermSignal::Kill {
+                    killed.set(true);
+                }
+                true
+            },
+            |duration: Duration| std::thread::sleep(duration.min(Duration::from_millis(1))),
+            |state| cleaned.push(state),
+            Duration::from_millis(20),
+        );
+        SimulatedStop {
+            stopped,
+            signals,
+            cleaned,
+        }
+    }
+
+    let stopped = wait_out_grace(TargetState::Gone);
+    assert!(stopped.stopped);
+    assert_eq!(
+        stopped.signals,
+        vec![TermSignal::Term, TermSignal::Kill],
+        "SIGKILL is sent after the grace period while the identity still matches"
+    );
+    // The escalating kill already reached the whole group, so no separate orphan sweep runs.
+    assert!(stopped.cleaned.is_empty());
+
+    let unreadable = wait_out_grace(TargetState::Unknown);
+    assert!(
+        !unreadable.stopped,
+        "a missing final marker must not be reported as stopped"
+    );
+    assert_eq!(unreadable.signals, vec![TermSignal::Term, TermSignal::Kill]);
+    assert!(unreadable.cleaned.is_empty());
+}
+
 #[test]
 fn invalid_state_fields_are_rejected() {
     let dir = crate::test_dir("state-validation");

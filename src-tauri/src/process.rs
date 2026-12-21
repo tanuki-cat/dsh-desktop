@@ -164,6 +164,54 @@ pub fn same_process(identity: &Identity) -> bool {
     process_start_marker(identity.pid).as_deref() == Some(identity.marker.as_str())
 }
 
+/// What the latest probe says about the process a recorded identity names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TargetState {
+    /// The process is still running with the recorded birth identity.
+    Ours,
+    /// The process is gone (exited, possibly already reaped).
+    Gone,
+    /// A live process with a different birth identity now answers for this pid.
+    Other,
+    /// A live pid whose birth marker could not be read right now, so it can be neither signalled
+    /// nor declared stopped. Seen while a process is exiting; a missing marker is not proof of
+    /// another process.
+    Unknown,
+}
+
+/// Classify a liveness probe and the birth marker read after it.
+///
+/// Checking liveness first is deliberate: it reaps our own exited child. A process that has only
+/// just stopped can still look alive to that probe while the birth-marker read fails or no longer
+/// finds the process. Treating that missing marker as "a different process owns this pid" was
+/// the v0.5.5 CI failure: termination had succeeded, yet reported failure within microseconds.
+/// Only a readable marker that differs from the recorded one proves the pid was reused; a live
+/// pid without one is Unknown and is never signalled on that basis.
+fn classify_target(
+    recorded_marker: &str,
+    observed_marker: Option<&str>,
+    alive: bool,
+) -> TargetState {
+    if !alive {
+        return TargetState::Gone;
+    }
+    match observed_marker {
+        Some(marker) if marker == recorded_marker => TargetState::Ours,
+        Some(_) => TargetState::Other,
+        None => TargetState::Unknown,
+    }
+}
+
+fn target_state(identity: &Identity) -> TargetState {
+    let alive = is_alive(identity.pid);
+    let observed = if alive {
+        process_start_marker(identity.pid)
+    } else {
+        None
+    };
+    classify_target(&identity.marker, observed.as_deref(), alive)
+}
+
 #[derive(Clone)]
 struct Tracked {
     identity: Option<Identity>,
@@ -444,18 +492,29 @@ pub fn terminate(pid: u32, grace: Duration) -> bool {
     let Some(tracked) = tracked(pid) else {
         return !is_alive(pid);
     };
-    let result = if !is_alive(pid) {
-        if tracked.group {
-            clean_orphaned_group(pid);
+    let Some(identity) = &tracked.identity else {
+        // No recorded identity: never signal. If the process is already gone there is nothing to
+        // terminate, so a spawned group's orphaned workers are still cleaned up.
+        if !is_alive(pid) {
+            if tracked.group {
+                clean_orphaned_group(pid);
+            }
+            forget_spawned(pid);
+            return true;
         }
-        true
-    } else if let Some(identity) = &tracked.identity {
-        terminate_identity(identity, tracked.group, grace)
-    } else {
         crate::harness::app_log("无法读取进程身份，未发送终止信号");
-        false
+        return false;
     };
-    if result || !tracked.identity.as_ref().is_some_and(same_process) {
+    let result = terminate_identity(identity, tracked.group, grace);
+    // Drop the record once the process is stopped or its pid now names another process. Keep it
+    // while the target is still ours or its state is unknown, so a later call does not treat it
+    // as unregistered and skip its identity checks.
+    if result
+        || matches!(
+            target_state(identity),
+            TargetState::Gone | TargetState::Other
+        )
+    {
         forget_spawned(pid);
     }
     result
@@ -471,35 +530,91 @@ fn terminate_identity(identity: &Identity, group: bool, grace: Duration) -> bool
     if !valid_pid(pid) || pid == std::process::id() {
         return false;
     }
-    if !is_alive(pid) {
-        return true;
-    }
-    if !same_process(identity) {
-        return false;
-    }
-    if !signal_target(pid, group, TermSignal::Term) {
-        return !is_alive(pid);
-    }
-    let deadline = Instant::now() + grace;
-    while Instant::now() < deadline {
-        if !is_alive(pid) {
+    terminate_observed(
+        || target_state(identity),
+        |signal| signal_target(pid, group, signal),
+        std::thread::sleep,
+        |_| {
             if group {
                 clean_orphaned_group(pid);
             }
-            return true;
+        },
+        grace,
+    )
+}
+
+/// Stop only the process the recorded identity names, driven by fresh observations.
+///
+/// - Only `Ours` may be signalled. A pid that now carries another birth marker (`Other`) is never
+///   touched; an unreadable marker on a live pid (`Unknown`) is neither proof of another process
+///   nor permission to signal, so it is observed again until the grace period ends.
+/// - If the process is already gone when the call starts, or the first signal loses a race with
+///   an exit, there is nothing left to stop. That is a successful termination, not an identity
+///   mismatch: v0.5.5's CI failed here because a process in its exit window still looked alive.
+/// - `clean_group` is invoked only when a process we identified as `Ours` has just been observed
+///   gone, or was already gone before the first signal. It never runs for `Other`.
+/// - SIGKILL is sent only after a fresh positive identity check confirms the process still is
+///   `Ours`. The final observation after SIGKILL must report `Gone`.
+fn terminate_observed(
+    mut observe: impl FnMut() -> TargetState,
+    mut send: impl FnMut(TermSignal) -> bool,
+    mut pause: impl FnMut(Duration),
+    mut clean_group: impl FnMut(TargetState),
+    grace: Duration,
+) -> bool {
+    let mut state = observe();
+    let finish = |state: TargetState, clean_group: &mut dyn FnMut(TargetState)| -> Option<bool> {
+        match state {
+            TargetState::Gone => {
+                clean_group(state);
+                Some(true)
+            }
+            TargetState::Other => Some(false),
+            TargetState::Ours | TargetState::Unknown => None,
         }
-        if !same_process(identity) {
+    };
+    let deadline = Instant::now() + grace;
+    // Before the first signal, Unknown is a live pid we cannot yet confirm. Give a transiently
+    // unreadable marker until the deadline to resolve; never signal on an unconfirmed identity.
+    while state == TargetState::Unknown {
+        if Instant::now() >= deadline {
             return false;
         }
-        std::thread::sleep(Duration::from_millis(100));
+        pause(Duration::from_millis(100));
+        state = observe();
     }
-    // Escalation has its own check: SIGTERM may have ended the original process during the wait.
-    if !same_process(identity) {
-        return !is_alive(pid);
+    if let Some(result) = finish(state, &mut clean_group) {
+        return result;
     }
-    signal_target(pid, group, TermSignal::Kill);
-    std::thread::sleep(Duration::from_millis(200));
-    !is_alive(pid)
+    if send(TermSignal::Term) {
+        loop {
+            state = observe();
+            if let Some(result) = finish(state, &mut clean_group) {
+                return result;
+            }
+            // Ours is still shutting down; Unknown is exiting or its marker could not be read.
+            // Keep observing until the deadline, then escalate only on a fresh positive match.
+            if Instant::now() >= deadline {
+                break;
+            }
+            pause(Duration::from_millis(100));
+        }
+        if state != TargetState::Ours {
+            return false;
+        }
+    } else if observe() == TargetState::Gone {
+        // The send race: the process was already exiting. It was ours and is now gone; clean any
+        // workers it left in its group, and do not report a successful stop as an identity error.
+        clean_group(TargetState::Gone);
+        return true;
+    } else {
+        return false;
+    }
+    send(TermSignal::Kill);
+    pause(Duration::from_millis(200));
+    // The target may have exited between sending SIGKILL and this probe: Unknown there still
+    // means the process is alive (the observation checks liveness first), so only Gone succeeds.
+    observe() == TargetState::Gone
 }
 
 #[cfg(unix)]
@@ -571,6 +686,7 @@ pub fn kill_tree(pid: u32) -> bool {
     killed
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TermSignal {
     Term,
     Kill,
